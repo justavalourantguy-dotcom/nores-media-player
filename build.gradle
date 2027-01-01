@@ -1,0 +1,282 @@
+import javax.imageio.ImageIO
+import java.awt.RenderingHints
+import java.awt.image.BufferedImage
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+
+plugins {
+    id 'application'
+    id 'org.openjfx.javafxplugin' version '0.1.0'
+}
+
+group = 'com.nores'
+version = '1.0.0'
+
+repositories {
+    mavenCentral()
+}
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(25)
+    }
+}
+
+javafx {
+    version = '25'
+    modules = ['javafx.controls', 'javafx.media']
+}
+
+application {
+    mainClass = 'com.nores.Launcher'
+}
+
+sourceSets {
+    main {
+        resources {
+            srcDirs = ['src/main/resources', 'src/main/java']
+            include '**/*.png', '**/*.PNG'
+        }
+    }
+}
+
+tasks.register('embedLogo') {
+    def pngFile = fileTree('src').matching { include '**/logo.png', '**/logo.PNG' }.files.find()
+    def outJava = layout.projectDirectory.file('src/main/java/com/nores/LogoData.java').asFile
+    outputs.upToDateWhen { false }
+
+    doLast {
+        outJava.parentFile.mkdirs()
+        String b64 = ""
+        if (pngFile != null && pngFile.exists()) {
+            BufferedImage img = ImageIO.read(pngFile)
+            if (img != null) {
+                ByteArrayOutputStream baos = new ByteArrayOutputStream()
+                ImageIO.write(img, 'png', baos)
+                b64 = Base64.encoder.encodeToString(baos.toByteArray())
+                println "✅ Embedded real logo (${img.width}x${img.height}) into src/main/java/com/nores/LogoData.java"
+            } else {
+                println "⚠️ ImageIO could not decode ${pngFile.absolutePath} (re-save it as PNG in Paint!)"
+            }
+        } else {
+            println "⚠️ logo.png not found under src/"
+        }
+
+        outJava.text = """package com.nores;
+
+import javafx.scene.image.Image;
+import java.io.ByteArrayInputStream;
+import java.util.Base64;
+
+public final class LogoData {
+    private static final String B64 = "${b64}";
+    public static Image get() {
+        if (B64.isEmpty()) return null;
+        return new Image(new ByteArrayInputStream(Base64.getDecoder().decode(B64)));
+    }
+}
+"""
+    }
+}
+
+tasks.named('compileJava') {
+    dependsOn 'embedLogo'
+}
+
+tasks.register('generateIco') {
+    def pngFile = fileTree('src').matching { include '**/logo.png', '**/logo.PNG' }.files.find()
+    def icoFile = layout.buildDirectory.file('generated-icon/logo.ico').get().asFile
+    outputs.upToDateWhen { false }
+
+    doLast {
+        if (pngFile == null || !pngFile.exists()) return
+        BufferedImage src = ImageIO.read(pngFile)
+        if (src == null) return
+        icoFile.parentFile.mkdirs()
+
+        int[] sizes = [16, 32, 48, 256]
+        List<byte[]> bmpEntries = []
+
+        for (int s : sizes) {
+            BufferedImage resized = new BufferedImage(s, s, BufferedImage.TYPE_INT_ARGB)
+            def g = resized.createGraphics()
+            g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR)
+            g.drawImage(src, 0, 0, s, s, null)
+            g.dispose()
+
+            int pixelBytes = s * s * 4
+            int maskRowBytes = ((s + 31) / 32) * 4
+            int maskBytes = maskRowBytes * s
+            ByteBuffer dib = ByteBuffer.allocate(40 + pixelBytes + maskBytes).order(ByteOrder.LITTLE_ENDIAN)
+
+            dib.putInt(40)
+            dib.putInt(s)
+            dib.putInt(s * 2)
+            dib.putShort((short) 1)
+            dib.putShort((short) 32)
+            dib.putInt(0)
+            dib.putInt(pixelBytes + maskBytes)
+            dib.putInt(0)
+            dib.putInt(0)
+            dib.putInt(0)
+            dib.putInt(0)
+
+            for (int y = s - 1; y >= 0; y--) {
+                for (int x = 0; x < s; x++) {
+                    int argb = resized.getRGB(x, y)
+                    dib.put((byte) (argb & 0xFF))
+                    dib.put((byte) ((argb >> 8) & 0xFF))
+                    dib.put((byte) ((argb >> 16) & 0xFF))
+                    dib.put((byte) ((argb >> 24) & 0xFF))
+                }
+            }
+
+            for (int i = 0; i < maskBytes; i++) {
+                dib.put((byte) 0)
+            }
+
+            bmpEntries.add(dib.array())
+        }
+
+        int headerSize = 6 + (16 * sizes.length)
+        ByteBuffer header = ByteBuffer.allocate(headerSize).order(ByteOrder.LITTLE_ENDIAN)
+        header.putShort((short) 0)
+        header.putShort((short) 1)
+        header.putShort((short) sizes.length)
+
+        int offset = headerSize
+        for (int i = 0; i < sizes.length; i++) {
+            int s = sizes[i]
+            byte[] data = bmpEntries[i]
+            header.put((byte) (s == 256 ? 0 : s))
+            header.put((byte) (s == 256 ? 0 : s))
+            header.put((byte) 0)
+            header.put((byte) 0)
+            header.putShort((short) 1)
+            header.putShort((short) 32)
+            header.putInt(data.length)
+            header.putInt(offset)
+            offset += data.length
+        }
+
+        icoFile.withOutputStream { out ->
+            out.write(header.array())
+            for (byte[] data : bmpEntries) {
+                out.write(data)
+            }
+        }
+    }
+}
+
+tasks.register('fatJar', Jar) {
+    dependsOn 'classes', 'processResources'
+    archiveFileName.set('NoresApp.jar')
+    destinationDirectory.set(layout.buildDirectory.dir('jpackage-input'))
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+
+    manifest {
+        attributes 'Main-Class': 'com.nores.Launcher'
+    }
+
+    from(sourceSets.main.output)
+    from {
+        configurations.runtimeClasspath.collect { it.isDirectory() ? it : zipTree(it) }
+    } {
+        exclude 'META-INF/*.SF', 'META-INF/*.DSA', 'META-INF/*.RSA', 'module-info.class'
+    }
+}
+
+tasks.register('packageExe', Exec) {
+    dependsOn 'fatJar', 'generateIco'
+    def jpackageBin = "${System.getProperty('java.home')}/bin/jpackage.exe"
+    def stagingDir = layout.buildDirectory.dir('jpackage-input').get().asFile
+    def outputDir = layout.buildDirectory.dir('dist').get().asFile
+    def generatedIco = layout.buildDirectory.file('generated-icon/logo.ico').get().asFile
+
+    doFirst {
+        delete outputDir
+    }
+
+    doLast {
+        println "✅ Built EXE at: ${outputDir}\\Nores Media Player\\Nores Media Player.exe"
+    }
+
+    commandLine([
+            jpackageBin,
+            '--type', 'app-image',
+            '--name', 'Nores Media Player',
+            '--input', stagingDir.absolutePath,
+            '--main-jar', 'NoresApp.jar',
+            '--main-class', 'com.nores.Launcher',
+            '--icon', generatedIco.absolutePath,
+            '--dest', outputDir.absolutePath,
+            '--app-version', version.toString()
+    ])
+}
+tasks.register('packageWinInstaller', Exec) {
+    dependsOn 'fatJar', 'generateIco'
+    def jpackageBin = "${System.getProperty('java.home')}/bin/jpackage.exe"
+    def stagingDir = layout.buildDirectory.dir('jpackage-input').get().asFile
+    def outputDir = layout.buildDirectory.dir('installer').get().asFile
+    def generatedIco = layout.buildDirectory.file('generated-icon/logo.ico').get().asFile
+
+    doFirst {
+        delete outputDir
+    }
+
+    doLast {
+        def built = outputDir.listFiles()?.find { it.name.endsWith('.exe') }
+        if (built != null) {
+            def target = new File(outputDir, "NoresMediaPlayer-${version}.exe")
+            built.renameTo(target)
+            println "✅ Windows Installer ready at: ${target.absolutePath}"
+        }
+    }
+
+    commandLine([
+            jpackageBin,
+            '--type', 'exe',
+            '--name', 'Nores Media Player',
+            '--input', stagingDir.absolutePath,
+            '--main-jar', 'NoresApp.jar',
+            '--main-class', 'com.nores.Launcher',
+            '--icon', generatedIco.absolutePath,
+            '--dest', outputDir.absolutePath,
+            '--app-version', version.toString(),
+            '--win-dir-chooser',
+            '--win-menu',
+            '--win-shortcut'
+    ])
+}
+
+tasks.register('packageMacDmg', Exec) {
+    dependsOn 'fatJar'
+    def jpackageBin = "${System.getProperty('java.home')}/bin/jpackage"
+    def stagingDir = layout.buildDirectory.dir('jpackage-input').get().asFile
+    def outputDir = layout.buildDirectory.dir('installer').get().asFile
+
+    doFirst {
+        delete outputDir
+    }
+
+    doLast {
+        def built = outputDir.listFiles()?.find { it.name.endsWith('.dmg') }
+        if (built != null) {
+            def target = new File(outputDir, "NoresMediaPlayer-${version}.dmg")
+            built.renameTo(target)
+            println "✅ Apple macOS Installer ready at: ${target.absolutePath}"
+        }
+    }
+
+    commandLine([
+            jpackageBin,
+            '--type', 'dmg',
+            '--name', 'Nores Media Player',
+            '--input', stagingDir.absolutePath,
+            '--main-jar', 'NoresApp.jar',
+            '--main-class', 'com.nores.Launcher',
+            '--dest', outputDir.absolutePath,
+            '--app-version', version.toString()
+    ])
+}
+
