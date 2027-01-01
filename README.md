@@ -7,8 +7,8 @@ If you are a Apple/Mac Book user, when you are opening the app, your system migh
 If you are a Windows user, when it says "Windows protected your PC", just click on the more info on the button right, and run anyway.
 
 # Error Codes meaning & information
-
 Nores Media Player — Error Code Reference & Troubleshooting Guide: 
+
 [ERR-101] Playback Codec Error means the audio or video file uses an unsupported codec or is corrupted; fix this by converting the file to standard .mp4 (H.264/AAC) or .mp3, or enable auto-skip in Settings. 
 
 [ERR-201] Missing Python 3 means Python 3.10+ is not installed on your PC or Mac (required once for Demucs AI stem separation); fix this by installing Python 3.10+ from python.org (making sure to check "Add Python to PATH" on Windows) and restarting Nores. 
