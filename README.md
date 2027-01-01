@@ -1,7 +1,10 @@
 # nores-media-player
-official github website for Nores Media Player
-Please use it properly, it is completely free for now,
-idk about the future, probably also free.
+#official github website for Nores Media Player.
+
+If you are a Apple/Mac Book user, when you are opening the app, your system might shows up a message saying that "Nores Media Player cannot be opened because Apple cannot check it for malicious software". Don't worry, this is not a virus, you just have to go to System Settings, and then click into Privacy & Security, scroll down and you can see a message like "Nores Media Player was blocked from use because it is not from an identified developer", or something like this. Click on open anyway, enter your Mac passwords, and click open.
+# Guarantee: this is not a virus.
+
+If you are a Windows user, when it says "Windows protected your PC", just click on the more info on the button right, and run anyway.
 
 Here are the error codes information:
 
